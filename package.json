@@ -1,0 +1,23 @@
+{
+  "name": "thu-course-planner",
+  "version": "0.3.3",
+  "private": true,
+  "type": "module",
+  "description": "在清华开课信息和一级课表中安排心愿课程",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "preview": "node scripts/preview.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.26.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "linkedom": "^0.18.0",
+    "typescript": "^5.8.0",
+    "@types/node": "^24.0.0"
+  }
+}

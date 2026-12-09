@@ -1,0 +1,14 @@
+node_modules/
+.test-build/
+artifacts/
+.npm-cache/
+private-migration/
+.local-notes/
+/FILES.md
+/docs/migrate-to-greasyfork.md
+/dist/preview.js
+/dist/thuxk-draft-migration.txt
+.env
+.env.*
+*.log
+*.zip
