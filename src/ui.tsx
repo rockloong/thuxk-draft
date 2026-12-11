@@ -9,6 +9,10 @@ import { POLICY_SOURCES, reviewConflicts, type ConflictReview } from './policy';
 interface Props { semester: string; mode: 'catalog' | 'calendar'; store: PlanStore; source: CourseSource; showOriginal: (show: boolean) => void }
 interface Results extends SolverInput { solutions: Solution[] }
 
+function EnrollmentStatus({ enrolled, loading = false }: { enrolled: boolean | null; loading?: boolean }) {
+  return <span class={`enrollment-status ${enrolled === null ? 'unknown' : enrolled ? 'enrolled' : 'unselected'}`}>{enrolled === null ? (loading ? '读取中' : '待核对') : enrolled ? '已选上' : '未选上'}</span>;
+}
+
 function teacherGroups(sections: Section[]) {
   const groups = new Map<string, Section[]>();
   for (const section of sections) {
@@ -26,7 +30,7 @@ function usePlan(store: PlanStore) {
   return plan;
 }
 
-function Timetable({ sections, fixed, week, conflicts, zoom }: { sections: PreparedSection[]; fixed: Set<string>; week: number; conflicts: Conflict[]; zoom: number }) {
+function Timetable({ sections, fixed, hidden, week, conflicts, zoom }: { sections: PreparedSection[]; fixed: Set<string>; hidden: Set<string>; week: number; conflicts: Conflict[]; zoom: number }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -42,11 +46,11 @@ function Timetable({ sections, fixed, week, conflicts, zoom }: { sections: Prepa
       <th scope="row"><b>{index + 1}</b><span>{period[0]}</span><span>{period[1]}</span></th>
       {DAYS.map((_, day) => {
         const clashes = conflicts.filter(c => c.day === day + 1 && c.period === index + 1 && (!week || c.weeks.includes(week)));
-        const entries = sections.flatMap(section => section.meetings.filter(meeting => meeting.day === day + 1 && meeting.period === index + 1 && (!week || meeting.weeks.includes(week))).map(meeting => ({ section, meeting })));
+        const entries = sections.filter(section => !hidden.has(section.code)).flatMap(section => section.meetings.filter(meeting => meeting.day === day + 1 && meeting.period === index + 1 && (!week || meeting.weeks.includes(week))).map(meeting => ({ section, meeting })));
         return <td key={day} class={clashes.length ? 'clash-cell' : ''} aria-label={clashes.length ? '时间冲突' : undefined}>
-        {!!clashes.length && <span class="clash-marker" title="该时段有课程冲突">!</span>}
-        <div class={`cell-events ${entries.length > 1 ? 'multiple' : ''}`}>{entries.map(({ section, meeting }, i) => <a class={`course ${colors[codes.indexOf(section.code) % colors.length]}`} href={section.url} target="_blank" rel="noopener" key={`${sectionKey(section)}-${i}`} title={`${sectionLabel(section)}\n${DAYS[day]} ${period[0]}–${period[1]} · ${weeksLabel(meeting.weeks)}${fixed.has(sectionKey(section)) ? '\n已选课程' : ''}\n点击查看开课信息`}>
-            <strong>{section.name}</strong><span>{section.teacher || '教师待定'} · {section.seq} 班{fixed.has(sectionKey(section)) ? ' · 已选' : ''}</span>
+        {!!clashes.length && <span class="clash-marker" title={`该时段有课程冲突${clashes.some(c => hidden.has(c.left.code) || hidden.has(c.right.code)) ? '，含隐藏课程' : ''}`}>!</span>}
+        <div class={`cell-events ${entries.length > 1 ? 'multiple' : ''}`}>{entries.map(({ section, meeting }, i) => <a class={`course ${fixed.has(sectionKey(section)) ? 'enrolled-course' : 'draft-course'} ${colors[codes.indexOf(section.code) % colors.length]}`} href={section.url} target="_blank" rel="noopener" key={`${sectionKey(section)}-${i}`} title={`${sectionLabel(section)}\n${DAYS[day]} ${period[0]}–${period[1]} · ${weeksLabel(meeting.weeks)}\n${fixed.has(sectionKey(section)) ? '已选上' : '未选上'}\n点击查看开课信息`}>
+            <div class="course-title"><EnrollmentStatus enrolled={fixed.has(sectionKey(section))} /><strong>{section.name}</strong></div><span>{section.teacher || '教师待定'} · {section.seq} 班</span>
             {!week && <small>{weeksLabel(meeting.weeks)}</small>}
           </a>)}</div>
       </td>; })}
@@ -79,6 +83,8 @@ function ConflictRules({ review, semester }: { review: ConflictReview; semester:
 
 export function App({ semester, mode, store, source, showOriginal }: Props) {
   const plan = usePlan(store);
+  // Course choices and teaching weeks determine which schedules to compute.
+  const wishesKey = JSON.stringify(plan.wishes);
   const [view, setView] = useState<'plan' | 'official'>('plan');
   const [fixed, setFixed] = useState<Section[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -121,7 +127,7 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
   useEffect(() => { if (mode === 'calendar') showOriginal(view === 'official'); }, [view]);
   useEffect(() => {
     stopWorker(); setBusy(false); setResult(null); setIndex(0); setWeek(0);
-  }, [plan.wishes, plan.weeks]);
+  }, [wishesKey, plan.weeks]);
 
   const fixedCodes = new Set((fixed || []).map(s => s.code));
   const activeWishes = plan.wishes.filter(w => !fixedCodes.has(w.code));
@@ -161,7 +167,7 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
 
   useEffect(() => {
     // Rebuild schedules from saved wishes after the current semester's enrolment data loads.
-    if (fixed && !loading && plan.wishes.length) generate();
+    if (fixed && !loading && (plan.wishes.length || fixed.length)) generate();
   }, [fixed]);
 
   const sorted = useMemo(() => {
@@ -172,10 +178,16 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
       if (earlyFirst && a.early !== b.early) return a.early - b.early;
       return distribution === 'original' ? 0 : distribution === 'compact' ? b.variance - a.variance : a.variance - b.variance;
     });
-  }, [result, plan.preferences]);
-  useEffect(() => setIndex(0), [plan.preferences]);
+  }, [result, plan.preferences.earlyFirst, plan.preferences.distribution]);
+  useEffect(() => setIndex(0), [plan.preferences.earlyFirst, plan.preferences.distribution]);
   const current = sorted[index];
   const sections = current && result ? [...result.fixed, ...current.choices.map((choice, group) => result.groups[group][choice])] : [];
+  const hidden = new Set(plan.hiddenCourseCodes || []);
+  const hiddenCount = sections.filter(s => hidden.has(s.code)).length;
+  const fixedKeys = new Set((result?.fixed || []).map(sectionKey));
+  const setCourseVisible = (code: string, visible: boolean) => store.update(p => ({
+    ...p, hiddenCourseCodes: visible ? (p.hiddenCourseCodes || []).filter(c => c !== code) : [...new Set([...(p.hiddenCourseCodes || []), code])],
+  }));
   const review = reviewConflicts(sections, plan.weeks);
   const conflictFreeCount = result?.solutions.filter(s => s.conflictPairs === 0).length ?? 0;
   const warnings = sections.flatMap(s => s.warnings.map(w => `${sectionLabel(s)}：${w}`));
@@ -201,13 +213,13 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
           <div class="section-title"><h2>心愿课程</h2><span class="count">{plan.wishes.length}</span></div>
           {!plan.wishes.length && <div class="empty-wishes"><p>从开课信息中加入想上的课程。</p><a class="button primary" href={catalogUrl(semester)} target="_blank" rel="noopener">去选课程</a></div>}
           <div class="wish-list">{plan.wishes.map(wish => <article class="wish" key={wish.code}><details class="course-group">
-            <summary><span class="group-title"><strong>{wish.name}</strong><small>已选 {wish.sections.filter(s => wish.chosen.includes(s.seq)).length} / {wish.sections.length} 班</small></span>{wish.sections.length === 1 && <span class="single-teacher">{wish.sections[0].teacher.trim() || '教师待定'} · {wish.sections[0].seq} 班</span>}</summary>
+            <summary><span class="group-title"><strong>{wish.name}</strong><small>候选 {wish.sections.filter(s => wish.chosen.includes(s.seq)).length} / {wish.sections.length} 班</small></span><span class="wish-status"><EnrollmentStatus enrolled={fixed === null ? null : fixedCodes.has(wish.code)} loading={loading} />{hidden.has(wish.code) && <small>课表已隐藏</small>}</span>{wish.sections.length === 1 && <span class="single-teacher">{wish.sections[0].teacher.trim() || '教师待定'} · {wish.sections[0].seq} 班</span>}</summary>
             <div class="wish-tools"><a href={catalogUrl(semester, wish.code)} target="_blank" rel="noopener" aria-label={`查看${wish.name}的开课信息`}>开课信息</a><button class="text-button" aria-label={`移除心愿 ${wish.name}`} onClick={() => store.update(p => ({ ...p, wishes: p.wishes.filter(w => w.code !== wish.code) }))}>移除</button></div>
             <p class="meta">{wish.code} · 可接受的教学班</p>
             {fixedCodes.has(wish.code) && <p class="inline-note">已选 {fixed?.find(s => s.code === wish.code)?.seq} 班，本门课沿用已选班次。</p>}
             <fieldset disabled={fixedCodes.has(wish.code)}><legend class="sr-only">{wish.name}的候选教学班</legend>
               {teacherGroups(wish.sections).map(([teacher, sections]) => <details class="teacher-group" key={teacher}>
-                <summary><span class="group-title"><strong>{teacher}</strong><small>已选 {sections.filter(s => wish.chosen.includes(s.seq)).length} / {sections.length} 班</small></span></summary>
+                <summary><span class="group-title"><strong>{teacher}</strong><small>候选 {sections.filter(s => wish.chosen.includes(s.seq)).length} / {sections.length} 班</small></span></summary>
                 <div class="teacher-sections">{sections.map(section => <label class={`section-choice ${wish.chosen.includes(section.seq) ? 'checked' : ''}`} key={section.seq}>
                 <input type="checkbox" checked={wish.chosen.includes(section.seq)} aria-label={`${teacher} · ${section.seq} 班 · ${readableTime(section.rawTime, plan.weeks)}`} onChange={event => {
                   const checked = event.currentTarget.checked;
@@ -221,7 +233,7 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
 
           <section class="fixed-section"><div class="section-title"><h2>已选课程</h2><span class="count">{fixed?.length ?? '…'}</span></div>
             <p class="meta">已选课程固定在原教学班。</p>
-            {fixed?.length ? <details><summary>查看已选课程</summary><ul class="fixed-list">{fixed.map(s => <li key={sectionKey(s)}><a href={s.url} target="_blank" rel="noopener">{sectionLabel(s)}</a></li>)}</ul></details> : <p class="meta">{fixed ? '本学期已选列表为空。' : '正在读取学校的已选列表。'}</p>}
+            {fixed?.length ? <details><summary>查看已选课程</summary><ul class="fixed-list">{fixed.map(s => <li key={sectionKey(s)}><a href={s.url} target="_blank" rel="noopener">{sectionLabel(s)}</a></li>)}</ul></details> : <p class="meta">{fixed ? '本学期已选列表为空。' : loading ? '正在读取学校的已选列表。' : '已选状态待核对，请刷新重试。'}</p>}
             <button class="button ghost full" disabled={loading || busy} onClick={refresh}>{loading ? '正在读取课程…' : '刷新已选和开课信息'}</button>
           </section>
 <details class="preference-help"><summary>排序与周次说明</summary><p>已知时段无冲突的方案排在前面。两组各自按早八和课量偏好排序，所有方案均保留。早八按全学期占用早八时段的次数计算。课量分布按每周每日占用时长的方差计算，再取全学期平均值。方差大更集中，方差小更平均。重叠时段在这两项指标中只计一次。</p><p>全周、单双周按教学周数展开。前八周为第 1–8 周，后八周为第 9–16 周。默认 16 周，请按本学期安排调整。</p></details>
@@ -254,9 +266,17 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
               return <button class={n === index ? 'active' : ''} aria-pressed={n === index} key={n} onClick={event => { setIndex(n); event.currentTarget.closest('details')!.open = false; }}><strong>方案 {n + 1}</strong><small class={s.conflictPairs ? 'conflict-tag' : ''}>{s.conflictPairs ? `${s.conflictPairs} 对课程冲突` : '已知时段无冲突'}</small><small>早八 {s.early} 次 · 方差 {s.variance.toFixed(2)}</small></button>;
             })}</div></div></details>
               <button class={`review-button ${review.conflicts.length ? 'has-conflicts' : ''}`} onClick={() => reviewDialog.current!.showModal()}>{review.conflicts.length ? `${current.conflictPairs} 对冲突 · 核对条件` : '已知时段无冲突'}{warnings.length ? ` · ${warnings.length} 项待核对` : ''}</button>
+              <details class="course-visibility"><summary>课程显示（{sections.length - hiddenCount}/{sections.length}）</summary><div class="visibility-menu">
+                <p class="meta">勾选要显示的课程。隐藏课程仍参与排课和冲突判断。</p>
+                <div class="visibility-actions"><button class="text-button" disabled={!result.fixed.length} onClick={() => store.update(p => ({ ...p, hiddenCourseCodes: [...new Set([...(p.hiddenCourseCodes || []), ...result.fixed.map(s => s.code)])] }))}>隐藏已选上的课</button><button class="text-button" onClick={() => store.update(p => ({ ...p, hiddenCourseCodes: [] }))}>全部显示</button></div>
+                <div class="visibility-list">{sections.map(s => <label class="visibility-choice" key={sectionKey(s)}>
+                  <input type="checkbox" checked={!hidden.has(s.code)} aria-label={`在课表中显示${s.name}`} onChange={e => setCourseVisible(s.code, e.currentTarget.checked)} />
+                  <span><strong>{s.name}</strong><small>{s.teacher || '教师待定'} · {s.seq} 班</small></span><EnrollmentStatus enrolled={fixedKeys.has(sectionKey(s))} />
+                </label>)}</div>
+              </div></details>
               <label class="week-picker">查看<select aria-label="查看教学周" value={week} onChange={e => setWeek(Number(e.currentTarget.value))}><option value="0">全学期总览</option>{teachingWeeks(plan.weeks).map(week => <option value={week} key={week}>第 {week} 周</option>)}</select></label></div>
-            <div class="zoom-controls"><label>课表缩放<input type="range" aria-label="课表缩放" min="70" max="160" step="10" value={zoom} onInput={e => setZoom(Number(e.currentTarget.value))} /><output>{zoom}%</output></label><button class="text-button" onClick={() => setZoom(100)}>适应窗口</button><span>悬停查看完整信息，点击进入开课页</span></div>
-            <Timetable sections={sections} fixed={new Set(result.fixed.map(sectionKey))} week={week} conflicts={review.conflicts} zoom={zoom} />
+            <div class="zoom-controls"><label>课表缩放<input type="range" aria-label="课表缩放" min="70" max="160" step="10" value={zoom} onInput={e => setZoom(Number(e.currentTarget.value))} /><output>{zoom}%</output></label><button class="text-button" onClick={() => setZoom(100)}>适应窗口</button><span class="enrollment-summary">已选上 {result.fixed.length} 门 · 未选上 {sections.length - result.fixed.length} 门{hiddenCount > 0 && ` · 已隐藏 ${hiddenCount} 门（仍计冲突）`}</span></div>
+            <Timetable sections={sections} fixed={fixedKeys} hidden={hidden} week={week} conflicts={review.conflicts} zoom={zoom} />
             <dialog class="review-dialog" ref={reviewDialog} aria-labelledby="review-title"><div class="dialog-heading"><h3 id="review-title">方案 {index + 1} · 课程提醒</h3><button class="button ghost" onClick={() => reviewDialog.current!.close()}>关闭</button></div>
               <ConflictRules review={review} semester={semester} />
               {!!warnings.length && <section class="alert warning"><h4>{warnings.length} 项课程安排待核对</h4><ul>{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></section>}

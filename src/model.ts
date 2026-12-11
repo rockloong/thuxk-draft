@@ -29,6 +29,7 @@ export interface SavedPlan {
   wishes: Wish[];
   preferences: Preferences;
   weeks: number;
+  hiddenCourseCodes?: string[];
 }
 
 export interface Meeting { day: number; period: number; weeks: number[]; label: string }

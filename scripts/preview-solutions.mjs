@@ -14,9 +14,9 @@ const server = createServer(async (req, res) => {
   if (req.url === '/solution-list.js') {
     res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(await readFile('.test-build/solution-list.js'));
-  } else if (req.url === '/') {
+  } else if (new URL(req.url, 'http://127.0.0.1:4174').pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>THUxk Draft · 30 方案滚动验收</title><body style="margin:8px"><div id="app"></div><script src="/solution-list.js"></script></body></html>');
+    res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>THUxk Draft · 课程显示与方案验收</title><body style="margin:8px"><div id="app"></div><script src="/solution-list.js"></script></body></html>');
   } else {
     res.writeHead(404); res.end();
   }

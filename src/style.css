@@ -60,6 +60,11 @@ small { font-size: 12px; }
 .wish:first-child { padding-top: 0; }
 .course-group > summary { padding: 6px 0; color: #283d2e; }
 .single-teacher { display: block; margin: 3px 0 0 18px; color: #59645d; font-size: 13px; font-weight: 400; }
+.enrollment-status { display: inline-block; flex: none; padding: 0 4px; border: 1px solid #a9b6ad; border-radius: 2px; font-size: 10px; line-height: 1.5; white-space: nowrap; }
+.enrollment-status.enrolled { background: #e8f1e9; border-color: #7a9881; color: #285437; }
+.enrollment-status.unselected { background: #fafafa; border-style: dashed; color: #59615b; }
+.enrollment-status.unknown { background: #fff9ea; color: #795722; }
+.wish-status { display: flex; align-items: center; gap: 8px; margin: 3px 0 0 18px; color: var(--muted); }
 .course-group > summary::marker, .teacher-group > summary::marker { color: #607b67; }
 .group-title { display: inline-flex; align-items: baseline; justify-content: space-between; gap: 8px; width: calc(100% - 18px); vertical-align: top; }
 .group-title strong { font-size: 14px; overflow-wrap: anywhere; }
@@ -116,6 +121,13 @@ small { font-size: 12px; }
 .pager input { width: 66px; }
 .pager .button { padding: 4px 9px; }
 .solution-picker { position: relative; font-size: 12px; }
+.course-visibility { position: relative; font-size: 12px; }
+.visibility-menu { position: absolute; right: 0; top: calc(100% + 5px); z-index: 4; width: min(360px, 65vw); max-height: min(380px, 55dvh); overflow: auto; border: 1px solid var(--line); padding: 10px; background: #fff; }
+.visibility-actions { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.result-controls .visibility-choice { display: flex; align-items: start; gap: 8px; padding: 7px 0; border-top: 1px solid #e5e8e5; cursor: pointer; }
+.visibility-choice > span:not(.enrollment-status) { flex: 1; min-width: 0; }
+.visibility-choice strong, .visibility-choice small { display: block; overflow-wrap: anywhere; }
+.visibility-choice small { color: var(--muted); }
 .solution-menu { position: absolute; left: 0; top: calc(100% + 5px); z-index: 3; width: min(460px, 55vw); max-height: 320px; overflow: auto; border: 1px solid var(--line); padding: 10px; background: #fff; }
 .solution-strip { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
 .solution-strip button { flex: none; display: flex; flex-direction: column; gap: 3px; min-width: 128px; padding: 7px 10px; border: 1px solid #ccd3cc; border-radius: 2px; background: #fff; text-align: left; color: #526156; }
@@ -156,6 +168,10 @@ small { font-size: 12px; }
 .cell-events { display: flex; flex-direction: column; gap: 2px; height: 100%; min-height: 0; }
 .course { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 3px 4px; overflow: hidden; background: var(--surface); border-left: 2px solid var(--accent); color: var(--ink); text-decoration: none; line-height: 1.3; }
 .course:hover { color: var(--ink); outline: 1px solid var(--accent); }
+.course.draft-course { border-left-style: dashed; }
+.course-title { display: flex; flex: none; align-items: start; gap: 3px; }
+.course .course-title strong { min-width: 0; flex: 1; }
+.course .enrollment-status { font-size: calc(9px * var(--schedule-zoom)); padding: 0 2px; }
 .course strong { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(12px * var(--schedule-zoom)); }
 .course span, .course small { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--schedule-zoom)); }
 .course small { margin-top: 1px; font-size: calc(10px * var(--schedule-zoom)); }
@@ -188,7 +204,7 @@ small { font-size: 12px; }
   .workspace { grid-template-columns: 180px minmax(0,1fr); gap: 10px; }
   .sidebar { padding-right: 8px; }
   .group-title { flex-direction: column; gap: 0; }
-  .zoom-controls > span { display: none; }
+  .zoom-controls > span { margin-left: 0; }
   .preferences .primary { margin-left: 0; }
   .results-heading { align-items: start; }
   .metrics { flex-wrap: wrap; justify-content: end; gap: 4px 10px; }
