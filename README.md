@@ -2,7 +2,7 @@
 
 清华本科生选课系统的拟排课油猴脚本。选课开放前，只要能查看“一级课开课信息”，就能添加心愿课程、比较教学班，并在“课表查询 → 一级课表”中查看排课方案。
 
-当前版本：**0.4.0** · [安装脚本](https://update.greasyfork.org/scripts/609501/THUxk%20Draft.user.js) · [Greasy Fork](https://greasyfork.org/en/scripts/609501-thuxk-draft) · [更新记录](CHANGELOG.md)
+当前版本：**0.4.1** · [安装脚本](https://update.greasyfork.org/scripts/609501/THUxk%20Draft.user.js) · [Greasy Fork](https://greasyfork.org/en/scripts/609501-thuxk-draft) · [更新记录](CHANGELOG.md)
 
 ## 安装
 
@@ -35,6 +35,7 @@
 - 支持早八优先、课量集中或均衡排序，以及保持生成顺序。
 - 心愿列表按课程、教师两层折叠。单班课程收起时也显示教师和班次。
 - 心愿列表和课表区分“已选上”和“未选上”。状态以学校已选列表为准，候选班次单独计数。读取失败时显示“待核对”。
+- 已选课块采用实色背景、白字和实线边框；未选课块采用浅色背景、深字和完整虚线边框。课表上方提供图例。
 - 课表按窗口大小显示完整一周，支持 70%–160% 缩放和按教学周查看。
 - 使用独立线程计算方案，支持中途停止。
 
