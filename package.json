@@ -1,6 +1,6 @@
 {
   "name": "thu-course-planner",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "description": "在清华开课信息和一级课表中安排心愿课程",

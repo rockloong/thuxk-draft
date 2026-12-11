@@ -10,6 +10,11 @@ export interface Section {
   secondary: boolean;
   labUrl: string;
   url: string;
+  registration?: {
+    status: 'preselected' | 'confirmed' | 'waitlisted' | 'recorded';
+    label: string;
+    preference: string;
+  };
 }
 
 export interface Wish {
@@ -30,6 +35,7 @@ export interface SavedPlan {
   preferences: Preferences;
   weeks: number;
   hiddenCourseCodes?: string[];
+  hideWeekends?: boolean;
 }
 
 export interface Meeting { day: number; period: number; weeks: number[]; label: string }

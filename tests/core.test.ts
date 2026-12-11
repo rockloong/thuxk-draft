@@ -110,8 +110,26 @@ test('真实空已选列表可识别，登录页不能被误判为零门课程',
   const html = await readFile('tests/fixtures/selected-empty.html', 'utf8');
   const document = parseHTML(`<html><body>${html}</body></html>`).document as unknown as Document;
   assert.deepEqual(readSelected(document), []);
-  assert.throws(() => readSelected(parseHTML('<html><body>请登录</body></html>').document as unknown as Document), /未读到已选/);
+  assert.throws(() => readSelected(parseHTML('<html><body>请登录</body></html>').document as unknown as Document), /未读到学校课程/);
   assert.throws(() => readCatalog(parseHTML('<html><body>请登录</body></html>').document as unknown as Document, semester, origin), /未读到开课/);
+});
+
+test('根据学校表头区分预选志愿和选课状态，空结果保持待核对', async () => {
+  const html = await readFile('tests/fixtures/selected-empty.html', 'utf8');
+  function records(header: string, status: string) {
+    const doc = parseHTML(`<html><body>${html}</body></html>`).document;
+    doc.querySelectorAll('td')[6].textContent = header;
+    const row = doc.createElement('tr');
+    const values = ['', '', '模拟课程', '90000001', '1', '', status, '示例教师', '1-1(全周)', '2', '', '', '', '', '否', ''];
+    row.innerHTML = values.map(value => `<td>${value}</td>`).join('');
+    doc.querySelector('table')!.append(row);
+    return readSelected(doc as unknown as Document)[0];
+  }
+  assert.deepEqual(records('选课志愿', '第二志愿').registration, { status: 'preselected', label: '已预选', preference: '第二志愿' });
+  assert.deepEqual(records('选课状态', '').registration, { status: 'recorded', label: '结果待核对', preference: '' });
+  assert.equal(records('选课状态', '候补').registration?.status, 'waitlisted');
+  assert.equal(records('选课状态', '未选中').registration?.label, '未选中');
+  assert.equal(records('选课状态', '<img alt="选中">').registration?.status, 'confirmed');
 });
 
 test('真实六个教学班全部保留，三个与已选课冲突的方案单独标记', async () => {

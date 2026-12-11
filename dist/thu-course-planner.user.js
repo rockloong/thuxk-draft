@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         清华拟排课
 // @namespace    thu-course-planner
-// @version      0.4.2
+// @version      0.4.3
 // @description  清华选课前排课：添加心愿、比较教学班、查看冲突方案。
 // @match        https://zhjwxk.cic.tsinghua.edu.cn/xkBks.vxkBksJxjhBs.do*
 // @match        https://zhjwxk.cic.tsinghua.edu.cn/xkBks.vxkBksXkbBs.do*
@@ -1168,8 +1168,17 @@ const __WORKER_SOURCE__ = '(' + function runPlannerWorker() {
       const cells = row ? rowCells(row) : [];
       return cells && cellText(cells[2]) === "课程名" && cellText(cells[3]) === "课程号" && cellText(cells[4]) === "课序号";
     });
-    if (!table) throw new Error("未读到已选课程列表。请打开“一级课表”确认登录状态，再刷新已选课程。");
-    return tableRows(table).slice(1).map(rowCells).filter((c) => c.length >= 16 && /^\d+$/.test(cellText(c[3]))).map((c) => ({ code: cellText(c[3]), seq: cellText(c[4]) }));
+    if (!table) throw new Error("未读到学校课程列表。请打开“一级课表”确认登录状态，再刷新课程信息。");
+    const header = rowCells(tableRows(table)[0]).map(cellText);
+    const preferenceIndex = header.indexOf("选课志愿");
+    const statusIndex = header.indexOf("选课状态");
+    return tableRows(table).slice(1).map(rowCells).filter((c) => c.length >= 16 && /^\d+$/.test(cellText(c[3]))).map((c) => {
+      const preference = preferenceIndex >= 0 ? cellText(c[preferenceIndex]) : "";
+      const stateCell = statusIndex >= 0 ? c[statusIndex] : void 0;
+      const rawStatus = cellText(stateCell) || stateCell?.querySelector("img[alt]")?.getAttribute("alt")?.trim() || "";
+      const status = preferenceIndex >= 0 ? "preselected" : /候补|候选|Waiting\s*List|\bWL\b/i.test(rawStatus) ? "waitlisted" : /^(?:选中|已选中|中签|已中签|选课成功)$/.test(rawStatus) ? "confirmed" : "recorded";
+      return { code: cellText(c[3]), seq: cellText(c[4]), registration: { status, label: preferenceIndex >= 0 ? "已预选" : rawStatus || "结果待核对", preference } };
+    });
   }
   async function fetchDocument(url) {
     const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(3e4) });
@@ -1220,8 +1229,8 @@ const __WORKER_SOURCE__ = '(' + function runPlannerWorker() {
       for (const identity of identities) {
         const options3 = await this.offerings(identity.code);
         const section = options3.find((s) => sectionKey(s) === sectionKey(identity));
-        if (!section) throw new Error(`已选课程 ${identity.code}（${identity.seq} 班）未匹配到开课信息。请先核对该课程。`);
-        sections.push(section);
+        if (!section) throw new Error(`学校记录中的课程 ${identity.code}（${identity.seq} 班）未匹配到开课信息。请先核对该课程。`);
+        sections.push({ ...section, registration: identity.registration });
       }
       return sections;
     }
@@ -1655,8 +1664,8 @@ const __WORKER_SOURCE__ = '(' + function runPlannerWorker() {
   }
 
   // src/ui.tsx
-  function EnrollmentStatus({ enrolled, loading = false }) {
-    return /* @__PURE__ */ createElement("span", { class: `enrollment-status ${enrolled === null ? "unknown" : enrolled ? "enrolled" : "unselected"}` }, enrolled === null ? loading ? "读取中" : "待核对" : enrolled ? "已选上" : "未选上");
+  function EnrollmentStatus({ enrolled, section, loading = false }) {
+    return /* @__PURE__ */ createElement("span", { class: `enrollment-status ${enrolled === null ? "unknown" : enrolled ? "enrolled" : "unselected"}` }, enrolled === null ? loading ? "读取中" : "待核对" : enrolled ? section?.registration?.label || "系统记录" : "仅心愿");
   }
   function teacherGroups(sections) {
     const groups = /* @__PURE__ */ new Map();
@@ -1673,21 +1682,40 @@ const __WORKER_SOURCE__ = '(' + function runPlannerWorker() {
     useEffect(() => store.subscribe(() => setPlan(store.get())), [store]);
     return plan;
   }
-  function Timetable({ sections, fixed, hidden, week, conflicts, zoom }) {
+  function Timetable({ sections, fixed, hidden, week, conflicts, zoom, hideWeekends, onHide }) {
     const viewport = useRef(null);
     const [size, setSize] = useState({ width: 0, height: 0 });
+    const [hovered, setHovered] = useState("");
+    const [focused, setFocused] = useState("");
+    const highlighted = hovered || focused;
+    const days = hideWeekends ? DAYS.slice(0, 5) : DAYS;
     useEffect(() => {
       const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
       observer.observe(viewport.current);
       return () => observer.disconnect();
     }, []);
-    return /* @__PURE__ */ createElement("div", { class: "table-scroll", ref: viewport }, /* @__PURE__ */ createElement("table", { class: "timetable", style: { width: size.width ? Math.floor(size.width * zoom / 100) : "100%", height: size.height ? Math.floor(size.height * zoom / 100) : "100%", "--schedule-zoom": zoom / 100 }, "aria-label": week ? `第 ${week} 周拟排课表` : "全学期拟排课表" }, /* @__PURE__ */ createElement("thead", null, /* @__PURE__ */ createElement("tr", null, /* @__PURE__ */ createElement("th", { scope: "col" }, "时间"), DAYS.map((day) => /* @__PURE__ */ createElement("th", { scope: "col", key: day }, day)))), /* @__PURE__ */ createElement("tbody", null, PERIODS.map((period, index) => /* @__PURE__ */ createElement("tr", { key: period[0] }, /* @__PURE__ */ createElement("th", { scope: "row" }, /* @__PURE__ */ createElement("b", null, index + 1), /* @__PURE__ */ createElement("span", null, period[0]), /* @__PURE__ */ createElement("span", null, period[1])), DAYS.map((_, day) => {
+    const cellWidth = Math.max(0, (size.width * zoom / 100 - 55 * zoom / 100) / days.length);
+    return /* @__PURE__ */ createElement("div", { class: "table-scroll", ref: viewport, onMouseLeave: () => setHovered("") }, /* @__PURE__ */ createElement("table", { class: "timetable", style: { width: size.width ? Math.floor(size.width * zoom / 100) : "100%", height: size.height ? Math.floor(size.height * zoom / 100) : "100%", "--schedule-zoom": zoom / 100, "--day-count": days.length }, "aria-label": week ? `第 ${week} 周拟排课表` : "全学期拟排课表" }, /* @__PURE__ */ createElement("thead", null, /* @__PURE__ */ createElement("tr", null, /* @__PURE__ */ createElement("th", { scope: "col" }, "时间"), days.map((day) => /* @__PURE__ */ createElement("th", { scope: "col", key: day }, day)))), /* @__PURE__ */ createElement("tbody", null, PERIODS.map((period, index) => /* @__PURE__ */ createElement("tr", { key: period[0] }, /* @__PURE__ */ createElement("th", { scope: "row" }, /* @__PURE__ */ createElement("b", null, index + 1), /* @__PURE__ */ createElement("span", null, period[0]), /* @__PURE__ */ createElement("span", null, period[1])), days.map((_, day) => {
       const clashes = conflicts.filter((c) => c.day === day + 1 && c.period === index + 1 && (!week || c.weeks.includes(week)));
       const entries = sections.filter((section) => !hidden.has(section.code)).flatMap((section) => section.meetings.filter((meeting) => meeting.day === day + 1 && meeting.period === index + 1 && (!week || meeting.weeks.includes(week))).map((meeting) => ({ section, meeting })));
-      return /* @__PURE__ */ createElement("td", { key: day, class: clashes.length ? "clash-cell" : "", "aria-label": clashes.length ? "时间冲突" : void 0 }, !!clashes.length && /* @__PURE__ */ createElement("span", { class: "clash-marker", title: `该时段有课程冲突${clashes.some((c) => hidden.has(c.left.code) || hidden.has(c.right.code)) ? "，含隐藏课程" : ""}` }, "!"), /* @__PURE__ */ createElement("div", { class: `cell-events ${entries.length > 1 ? "multiple" : ""}` }, entries.map(({ section, meeting }, i) => /* @__PURE__ */ createElement("a", { class: `course ${fixed.has(sectionKey(section)) ? "enrolled-course" : "draft-course"}`, href: section.url, target: "_blank", rel: "noopener", key: `${sectionKey(section)}-${i}`, "aria-label": `${sectionLabel(section)} · ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}`, title: `${sectionLabel(section)}
+      const stacked = entries.length > 1;
+      const direction = day < days.length / 2 ? 1 : -1;
+      const available = direction === 1 ? (days.length - day - 1) * cellWidth : day * cellWidth;
+      const spread = stacked ? Math.min(cellWidth + 5, available / (entries.length - 1)) : 0;
+      return /* @__PURE__ */ createElement("td", { key: day, class: `${clashes.length ? "clash-cell" : ""} ${stacked ? "has-stack" : ""}`, "aria-label": clashes.length ? "时间冲突" : void 0 }, !!clashes.length && /* @__PURE__ */ createElement("span", { class: "clash-marker", title: `该时段有课程冲突${clashes.some((c) => hidden.has(c.left.code) || hidden.has(c.right.code)) ? "，含隐藏课程" : ""}` }, "!"), /* @__PURE__ */ createElement("div", { class: `cell-events ${stacked ? "stacked" : ""}`, style: { "--stack-span": `${spread * Math.max(0, entries.length - 1)}px`, "--stack-left": direction === -1 ? `${-spread * (entries.length - 1)}px` : "0px" }, "aria-label": stacked ? `同一时间格有 ${entries.length} 门课程，移入或聚焦展开` : void 0 }, entries.map(({ section, meeting }, i) => {
+        const recorded = fixed.has(sectionKey(section));
+        const status = recorded ? section.registration?.label || "系统记录" : "仅心愿";
+        return /* @__PURE__ */ createElement("div", { class: `course ${recorded ? "enrolled-course" : "draft-course"} ${highlighted && highlighted !== section.code ? "muted-course" : ""}`, key: `${sectionKey(section)}-${i}`, "data-course-code": section.code, style: { "--layer": Math.min(i, 2), "--order": i, "--fan-x": `${direction * i * spread}px` }, onMouseEnter: () => setHovered(section.code), onMouseLeave: () => setHovered(""), onFocusCapture: () => setFocused(section.code), onBlurCapture: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocused("");
+        } }, /* @__PURE__ */ createElement("a", { class: "course-link", href: section.url, target: "_blank", rel: "noopener", "aria-label": `${sectionLabel(section)} · ${status}`, title: `${sectionLabel(section)}
 ${DAYS[day]} ${period[0]}–${period[1]} · ${weeksLabel(meeting.weeks)}
-${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
-点击查看开课信息` }, /* @__PURE__ */ createElement("strong", null, section.name), /* @__PURE__ */ createElement("span", null, section.teacher || "教师待定", " · ", section.seq, " 班"), !week && /* @__PURE__ */ createElement("small", null, weeksLabel(meeting.weeks))))));
+${status}
+点击查看开课信息` }, /* @__PURE__ */ createElement("strong", null, section.name), /* @__PURE__ */ createElement("span", null, section.teacher || "教师待定", " · ", section.seq, " 班"), !week && /* @__PURE__ */ createElement("small", null, weeksLabel(meeting.weeks))), /* @__PURE__ */ createElement("button", { class: "course-hide", "aria-label": `在课表中隐藏${section.name}`, title: "从课表隐藏，仍参与排课", onClick: () => {
+          setHovered("");
+          setFocused("");
+          onHide(section.code);
+        } }, "×"));
+      }), stacked && /* @__PURE__ */ createElement("span", { class: "stack-count", "aria-hidden": "true" }, entries.length, " 门")));
     }))))));
   }
   function ConflictRules({ review, semester }) {
@@ -1732,7 +1760,7 @@ ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
         for (const wish of store.get().wishes) refreshed.set(wish.code, await source.offerings(wish.code));
         store.update((current2) => ({ ...current2, wishes: current2.wishes.map((w) => ({ ...w, sections: refreshed.get(w.code) || w.sections })) }));
         setFixed(selected);
-        setNotice(`已读取 ${selected.length} 门已选课程，开课信息已更新。`);
+        setNotice(`已读取 ${selected.length} 门系统课程记录，开课信息已更新。`);
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : "读取失败，请刷新重试。");
       } finally {
@@ -1754,6 +1782,11 @@ ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
       setWeek(0);
     }, [wishesKey, plan.weeks]);
     const fixedCodes = new Set((fixed || []).map((s) => s.code));
+    const listByCode = new Map(plan.wishes.map((wish) => [wish.code, wish]));
+    for (const section of fixed || []) {
+      if (!listByCode.has(section.code)) listByCode.set(section.code, { code: section.code, name: section.name, sections: [section], chosen: [section.seq] });
+    }
+    const listedWishes = [...listByCode.values()].sort((a, b) => Number(fixedCodes.has(b.code)) - Number(fixedCodes.has(a.code)));
     const activeWishes = plan.wishes.filter((w) => !fixedCodes.has(w.code));
     const missing = activeWishes.filter((w) => !w.sections.some((s) => w.chosen.includes(s.seq)));
     const stale = activeWishes.filter((w) => w.chosen.some((seq) => !w.sections.some((s) => s.seq === seq)));
@@ -1821,6 +1854,8 @@ ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
     const hidden = new Set(plan.hiddenCourseCodes || []);
     const hiddenCount = sections.filter((s) => hidden.has(s.code)).length;
     const fixedKeys = new Set((result?.fixed || []).map(sectionKey));
+    const recordedLabels = [...new Set((result?.fixed || []).map((s) => s.registration?.label || "系统记录"))];
+    const weekendCount = new Set(sections.filter((s) => !hidden.has(s.code) && s.meetings.some((m) => m.day > 5 && (!week || m.weeks.includes(week)))).map((s) => s.code)).size;
     const setCourseVisible = (code, visible) => store.update((p) => ({
       ...p,
       hiddenCourseCodes: visible ? (p.hiddenCourseCodes || []).filter((c) => c !== code) : [.../* @__PURE__ */ new Set([...p.hiddenCourseCodes || [], code])]
@@ -1829,10 +1864,10 @@ ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
     const conflictFreeCount = result?.solutions.filter((s) => s.conflictPairs === 0).length ?? 0;
     const warnings = sections.flatMap((s) => s.warnings.map((w) => `${sectionLabel(s)}：${w}`));
     const updatePreferences = (change) => store.update((p) => ({ ...p, preferences: { ...p.preferences, ...change } }));
-    return /* @__PURE__ */ createElement("section", { class: `planner ${mode} ${mode === "calendar" && view === "plan" ? "planning" : ""}`, "aria-label": "THUxk Draft" }, /* @__PURE__ */ createElement("header", { class: "toolbar" }, /* @__PURE__ */ createElement("h1", null, "THUxk ", /* @__PURE__ */ createElement("span", { class: "brand-draft" }, "Draft")), /* @__PURE__ */ createElement("span", { class: "semester" }, semesterLabel(semester)), /* @__PURE__ */ createElement("span", { class: "wish-total" }, "心愿：", plan.wishes.length, " 门"), false, /* @__PURE__ */ createElement("a", { class: "button ghost toolbar-action", href: mode === "catalog" ? calendarUrl(semester) : catalogUrl(semester), target: "_blank", rel: "noopener" }, mode === "catalog" ? "拟排课表" : "开课信息")), mode === "catalog" ? /* @__PURE__ */ createElement("p", { class: "catalog-note" }, "在课程行右侧加入或取消心愿，进入“拟排课表”比较各班次安排。") : /* @__PURE__ */ createElement(Fragment, null, /* @__PURE__ */ createElement("nav", { class: "tabs", "aria-label": "课表视图" }, /* @__PURE__ */ createElement("button", { class: view === "plan" ? "selected" : "", "aria-pressed": view === "plan", onClick: () => setView("plan") }, "拟排方案"), /* @__PURE__ */ createElement("button", { class: view === "official" ? "selected" : "", "aria-pressed": view === "official", onClick: () => setView("official") }, "已选课表 · 学校原页"), /* @__PURE__ */ createElement("span", null, "心愿按学期保存在本机")), view === "plan" && /* @__PURE__ */ createElement("main", { class: "workspace" }, /* @__PURE__ */ createElement("aside", { class: "sidebar" }, /* @__PURE__ */ createElement("div", { class: "section-title" }, /* @__PURE__ */ createElement("h2", null, "心愿课程"), /* @__PURE__ */ createElement("span", { class: "count" }, plan.wishes.length)), !plan.wishes.length && /* @__PURE__ */ createElement("div", { class: "empty-wishes" }, /* @__PURE__ */ createElement("p", null, "从开课信息中加入想上的课程。"), /* @__PURE__ */ createElement("a", { class: "button primary", href: catalogUrl(semester), target: "_blank", rel: "noopener" }, "去选课程")), /* @__PURE__ */ createElement("div", { class: "wish-list" }, plan.wishes.map((wish) => /* @__PURE__ */ createElement("article", { class: "wish", key: wish.code }, /* @__PURE__ */ createElement("details", { class: "course-group" }, /* @__PURE__ */ createElement("summary", null, /* @__PURE__ */ createElement("span", { class: "group-title" }, /* @__PURE__ */ createElement("strong", null, wish.name), /* @__PURE__ */ createElement("small", null, "候选 ", wish.sections.filter((s) => wish.chosen.includes(s.seq)).length, " / ", wish.sections.length, " 班")), /* @__PURE__ */ createElement("span", { class: "wish-status" }, /* @__PURE__ */ createElement(EnrollmentStatus, { enrolled: fixed === null ? null : fixedCodes.has(wish.code), loading }), hidden.has(wish.code) && /* @__PURE__ */ createElement("small", null, "课表已隐藏")), wish.sections.length === 1 && /* @__PURE__ */ createElement("span", { class: "single-teacher" }, wish.sections[0].teacher.trim() || "教师待定", " · ", wish.sections[0].seq, " 班")), /* @__PURE__ */ createElement("div", { class: "wish-tools" }, /* @__PURE__ */ createElement("a", { href: catalogUrl(semester, wish.code), target: "_blank", rel: "noopener", "aria-label": `查看${wish.name}的开课信息` }, "开课信息"), /* @__PURE__ */ createElement("button", { class: "text-button", "aria-label": `移除心愿 ${wish.name}`, onClick: () => store.update((p) => ({ ...p, wishes: p.wishes.filter((w) => w.code !== wish.code) })) }, "移除")), /* @__PURE__ */ createElement("p", { class: "meta" }, wish.code, " · 可接受的教学班"), fixedCodes.has(wish.code) && /* @__PURE__ */ createElement("p", { class: "inline-note" }, "已选 ", fixed?.find((s) => s.code === wish.code)?.seq, " 班，本门课沿用已选班次。"), /* @__PURE__ */ createElement("fieldset", { disabled: fixedCodes.has(wish.code) }, /* @__PURE__ */ createElement("legend", { class: "sr-only" }, wish.name, "的候选教学班"), teacherGroups(wish.sections).map(([teacher, sections2]) => /* @__PURE__ */ createElement("details", { class: "teacher-group", key: teacher }, /* @__PURE__ */ createElement("summary", null, /* @__PURE__ */ createElement("span", { class: "group-title" }, /* @__PURE__ */ createElement("strong", null, teacher), /* @__PURE__ */ createElement("small", null, "候选 ", sections2.filter((s) => wish.chosen.includes(s.seq)).length, " / ", sections2.length, " 班"))), /* @__PURE__ */ createElement("div", { class: "teacher-sections" }, sections2.map((section) => /* @__PURE__ */ createElement("label", { class: `section-choice ${wish.chosen.includes(section.seq) ? "checked" : ""}`, key: section.seq }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: wish.chosen.includes(section.seq), "aria-label": `${teacher} · ${section.seq} 班 · ${readableTime(section.rawTime, plan.weeks)}`, onChange: (event) => {
+    return /* @__PURE__ */ createElement("section", { class: `planner ${mode} ${mode === "calendar" && view === "plan" ? "planning" : ""}`, "aria-label": "THUxk Draft" }, /* @__PURE__ */ createElement("header", { class: "toolbar" }, /* @__PURE__ */ createElement("h1", null, "THUxk ", /* @__PURE__ */ createElement("span", { class: "brand-draft" }, "Draft")), /* @__PURE__ */ createElement("span", { class: "semester" }, semesterLabel(semester)), /* @__PURE__ */ createElement("span", { class: "wish-total" }, "心愿：", plan.wishes.length, " 门"), false, /* @__PURE__ */ createElement("a", { class: "button ghost toolbar-action", href: mode === "catalog" ? calendarUrl(semester) : catalogUrl(semester), target: "_blank", rel: "noopener" }, mode === "catalog" ? "拟排课表" : "开课信息")), mode === "catalog" ? /* @__PURE__ */ createElement("p", { class: "catalog-note" }, "在课程行右侧加入或取消心愿，进入“拟排课表”比较各班次安排。") : /* @__PURE__ */ createElement(Fragment, null, /* @__PURE__ */ createElement("nav", { class: "tabs", "aria-label": "课表视图" }, /* @__PURE__ */ createElement("button", { class: view === "plan" ? "selected" : "", "aria-pressed": view === "plan", onClick: () => setView("plan") }, "拟排方案"), /* @__PURE__ */ createElement("button", { class: view === "official" ? "selected" : "", "aria-pressed": view === "official", onClick: () => setView("official") }, "学校原课表"), /* @__PURE__ */ createElement("span", null, "心愿按学期保存在本机")), view === "plan" && /* @__PURE__ */ createElement("main", { class: "workspace" }, /* @__PURE__ */ createElement("aside", { class: "sidebar" }, /* @__PURE__ */ createElement("div", { class: "section-title" }, /* @__PURE__ */ createElement("h2", null, "课程清单"), /* @__PURE__ */ createElement("span", { class: "count" }, listedWishes.length)), !listedWishes.length && /* @__PURE__ */ createElement("div", { class: "empty-wishes" }, /* @__PURE__ */ createElement("p", null, "从开课信息中加入想上的课程。"), /* @__PURE__ */ createElement("a", { class: "button primary", href: catalogUrl(semester), target: "_blank", rel: "noopener" }, "去选课程")), /* @__PURE__ */ createElement("div", { class: "wish-list" }, listedWishes.map((wish) => /* @__PURE__ */ createElement("article", { class: `wish ${hidden.has(wish.code) ? "hidden-wish" : ""}`, key: wish.code }, /* @__PURE__ */ createElement("details", { class: "course-group" }, /* @__PURE__ */ createElement("summary", null, /* @__PURE__ */ createElement("span", { class: "group-title" }, /* @__PURE__ */ createElement("strong", null, wish.name))), /* @__PURE__ */ createElement("div", { class: "wish-status" }, /* @__PURE__ */ createElement(EnrollmentStatus, { enrolled: fixed === null ? null : fixedCodes.has(wish.code), section: fixed?.find((s) => s.code === wish.code), loading }), hidden.has(wish.code) && /* @__PURE__ */ createElement("small", null, "课表已隐藏")), /* @__PURE__ */ createElement("div", { class: "wish-tools" }, /* @__PURE__ */ createElement("a", { href: catalogUrl(semester, wish.code), target: "_blank", rel: "noopener", "aria-label": `查看${wish.name}的开课信息` }, "开课信息"), /* @__PURE__ */ createElement("button", { class: "text-button visibility-toggle", "aria-label": `${hidden.has(wish.code) ? "显示" : "隐藏"}课表中的${wish.name}`, "aria-pressed": hidden.has(wish.code), onClick: () => setCourseVisible(wish.code, hidden.has(wish.code)) }, hidden.has(wish.code) ? "显示课程" : "隐藏课程"), plan.wishes.some((w) => w.code === wish.code) && /* @__PURE__ */ createElement("button", { class: "text-button", "aria-label": `移除心愿 ${wish.name}`, onClick: () => store.update((p) => ({ ...p, wishes: p.wishes.filter((w) => w.code !== wish.code) })) }, "移出心愿")), fixedCodes.has(wish.code) ? /* @__PURE__ */ createElement("div", { class: "registered-details" }, fixed?.filter((s) => s.code === wish.code).map((s) => /* @__PURE__ */ createElement("p", { class: "meta", key: sectionKey(s) }, /* @__PURE__ */ createElement("strong", null, s.teacher || "教师待定", " · ", s.seq, " 班"), /* @__PURE__ */ createElement("br", null), readableTime(s.rawTime, plan.weeks), s.registration?.preference && /* @__PURE__ */ createElement(Fragment, null, /* @__PURE__ */ createElement("br", null), s.registration.preference))), /* @__PURE__ */ createElement("p", { class: "inline-note" }, "排课沿用系统登记的班次。报名、候补和选课结果在学校系统确认。")) : /* @__PURE__ */ createElement(Fragment, null, /* @__PURE__ */ createElement("p", { class: "meta" }, wish.code, " · 候选 ", wish.sections.filter((s) => wish.chosen.includes(s.seq)).length, " / ", wish.sections.length, " 班"), wish.sections.length === 1 && /* @__PURE__ */ createElement("span", { class: "single-teacher" }, wish.sections[0].teacher.trim() || "教师待定", " · ", wish.sections[0].seq, " 班"), /* @__PURE__ */ createElement("fieldset", null, /* @__PURE__ */ createElement("legend", { class: "sr-only" }, wish.name, "的候选教学班"), teacherGroups(wish.sections).map(([teacher, sections2]) => /* @__PURE__ */ createElement("details", { class: "teacher-group", key: teacher }, /* @__PURE__ */ createElement("summary", null, /* @__PURE__ */ createElement("span", { class: "group-title" }, /* @__PURE__ */ createElement("strong", null, teacher), /* @__PURE__ */ createElement("small", null, "候选 ", sections2.filter((s) => wish.chosen.includes(s.seq)).length, " / ", sections2.length, " 班"))), /* @__PURE__ */ createElement("div", { class: "teacher-sections" }, sections2.map((section) => /* @__PURE__ */ createElement("label", { class: `section-choice ${wish.chosen.includes(section.seq) ? "checked" : ""}`, key: section.seq }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: wish.chosen.includes(section.seq), "aria-label": `${teacher} · ${section.seq} 班 · ${readableTime(section.rawTime, plan.weeks)}`, onChange: (event) => {
       const checked = event.currentTarget.checked;
       store.update((p) => ({ ...p, wishes: p.wishes.map((w) => w.code === wish.code ? { ...w, chosen: checked ? [...w.chosen, section.seq] : w.chosen.filter((seq) => seq !== section.seq) } : w) }));
-    } }), /* @__PURE__ */ createElement("span", null, /* @__PURE__ */ createElement("strong", null, section.seq, " 班"), /* @__PURE__ */ createElement("small", null, readableTime(section.rawTime, plan.weeks)), (section.secondary || section.labUrl) && /* @__PURE__ */ createElement("small", { class: "attention" }, "有", section.secondary ? "二级课" : "实验", "信息待核对")))))))), wish.chosen.some((seq) => !wish.sections.some((s) => s.seq === seq)) && /* @__PURE__ */ createElement("div", { class: "inline-error" }, "原选班次已不在查询结果中。", /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => store.update((p) => ({ ...p, wishes: p.wishes.map((w) => w.code === wish.code ? { ...w, chosen: w.chosen.filter((seq) => w.sections.some((s) => s.seq === seq)) } : w) })) }, "移除失效班次")))))), /* @__PURE__ */ createElement("section", { class: "fixed-section" }, /* @__PURE__ */ createElement("div", { class: "section-title" }, /* @__PURE__ */ createElement("h2", null, "已选课程"), /* @__PURE__ */ createElement("span", { class: "count" }, fixed?.length ?? "…")), /* @__PURE__ */ createElement("p", { class: "meta" }, "已选课程固定在原教学班。"), fixed?.length ? /* @__PURE__ */ createElement("details", null, /* @__PURE__ */ createElement("summary", null, "查看已选课程"), /* @__PURE__ */ createElement("ul", { class: "fixed-list" }, fixed.map((s) => /* @__PURE__ */ createElement("li", { key: sectionKey(s) }, /* @__PURE__ */ createElement("a", { href: s.url, target: "_blank", rel: "noopener" }, sectionLabel(s)))))) : /* @__PURE__ */ createElement("p", { class: "meta" }, fixed ? "本学期已选列表为空。" : loading ? "正在读取学校的已选列表。" : "已选状态待核对，请刷新重试。"), /* @__PURE__ */ createElement("button", { class: "button ghost full", disabled: loading || busy, onClick: refresh }, loading ? "正在读取课程…" : "刷新已选和开课信息")), /* @__PURE__ */ createElement("details", { class: "preference-help" }, /* @__PURE__ */ createElement("summary", null, "排序与周次说明"), /* @__PURE__ */ createElement("p", null, "已知时段无冲突的方案排在前面。两组各自按早八和课量偏好排序，所有方案均保留。早八按全学期占用早八时段的次数计算。课量分布按每周每日占用时长的方差计算，再取全学期平均值。方差大更集中，方差小更平均。重叠时段在这两项指标中只计一次。"), /* @__PURE__ */ createElement("p", null, "全周、单双周按教学周数展开。前八周为第 1–8 周，后八周为第 9–16 周。默认 16 周，请按本学期安排调整。"))), /* @__PURE__ */ createElement("div", { class: "main-panel" }, /* @__PURE__ */ createElement("h2", { class: "sr-only" }, "拟排课表"), /* @__PURE__ */ createElement("section", { class: "preferences", "aria-label": "排课偏好" }, /* @__PURE__ */ createElement("label", { class: "check-label" }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: plan.preferences.earlyFirst, onChange: (e) => updatePreferences({ earlyFirst: e.currentTarget.checked }) }), "早八少的优先"), /* @__PURE__ */ createElement("label", null, "课量分布", /* @__PURE__ */ createElement("select", { value: plan.preferences.distribution, onChange: (e) => updatePreferences({ distribution: e.currentTarget.value }) }, /* @__PURE__ */ createElement("option", { value: "compact" }, "更集中"), /* @__PURE__ */ createElement("option", { value: "balanced" }, "更平均"), /* @__PURE__ */ createElement("option", { value: "original" }, "保持生成顺序"))), /* @__PURE__ */ createElement("label", null, "教学周数", /* @__PURE__ */ createElement("input", { class: "weeks-input", "aria-label": "教学周数", type: "number", min: "1", max: "30", value: plan.weeks, onChange: (e) => {
+    } }), /* @__PURE__ */ createElement("span", null, /* @__PURE__ */ createElement("strong", null, section.seq, " 班"), /* @__PURE__ */ createElement("small", null, readableTime(section.rawTime, plan.weeks)), (section.secondary || section.labUrl) && /* @__PURE__ */ createElement("small", { class: "attention" }, "有", section.secondary ? "二级课" : "实验", "信息待核对")))))))), wish.chosen.some((seq) => !wish.sections.some((s) => s.seq === seq)) && /* @__PURE__ */ createElement("div", { class: "inline-error" }, "原选班次已不在查询结果中。", /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => store.update((p) => ({ ...p, wishes: p.wishes.map((w) => w.code === wish.code ? { ...w, chosen: w.chosen.filter((seq) => w.sections.some((s) => s.seq === seq)) } : w) })) }, "移除失效班次"))))))), /* @__PURE__ */ createElement("section", { class: "fixed-section" }, /* @__PURE__ */ createElement("p", { class: "meta" }, fixed ? `学校记录 ${fixed.length} 门，排在心愿课程前面。` : loading ? "正在读取学校课程记录。" : "学校记录待核对，请刷新重试。"), /* @__PURE__ */ createElement("button", { class: "button ghost full", disabled: loading || busy, onClick: refresh }, loading ? "正在读取课程…" : "刷新学校课程信息"), /* @__PURE__ */ createElement("details", { class: "registration-help" }, /* @__PURE__ */ createElement("summary", null, "预选、候补与选课结果"), /* @__PURE__ */ createElement("p", null, "预选是报名。报名人数超过容量时，学校在预选结束后抽签；候补需要等待递补。系统列表中的记录不等于最终选课结果。"), /* @__PURE__ */ createElement("a", { href: POLICY_SOURCES.enrollment, target: "_blank", rel: "noopener" }, "选课管理办法"), semester === "2026-2027-2" && /* @__PURE__ */ createElement(Fragment, null, " · ", /* @__PURE__ */ createElement("a", { href: POLICY_SOURCES.spring2027, target: "_blank", rel: "noopener" }, "本学期安排")))), /* @__PURE__ */ createElement("details", { class: "preference-help" }, /* @__PURE__ */ createElement("summary", null, "排序与周次说明"), /* @__PURE__ */ createElement("p", null, "已知时段无冲突的方案排在前面。两组各自按早八和课量偏好排序，所有方案均保留。早八按全学期占用早八时段的次数计算。课量分布按每周每日占用时长的方差计算，再取全学期平均值。方差大更集中，方差小更平均。重叠时段在这两项指标中只计一次。"), /* @__PURE__ */ createElement("p", null, "全周、单双周按教学周数展开。前八周为第 1–8 周，后八周为第 9–16 周。默认 16 周，请按本学期安排调整。"))), /* @__PURE__ */ createElement("div", { class: "main-panel" }, /* @__PURE__ */ createElement("h2", { class: "sr-only" }, "拟排课表"), /* @__PURE__ */ createElement("section", { class: "preferences", "aria-label": "排课偏好" }, /* @__PURE__ */ createElement("label", { class: "check-label" }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: plan.preferences.earlyFirst, onChange: (e) => updatePreferences({ earlyFirst: e.currentTarget.checked }) }), "早八少的优先"), /* @__PURE__ */ createElement("label", null, "课量分布", /* @__PURE__ */ createElement("select", { value: plan.preferences.distribution, onChange: (e) => updatePreferences({ distribution: e.currentTarget.value }) }, /* @__PURE__ */ createElement("option", { value: "compact" }, "更集中"), /* @__PURE__ */ createElement("option", { value: "balanced" }, "更平均"), /* @__PURE__ */ createElement("option", { value: "original" }, "保持生成顺序"))), /* @__PURE__ */ createElement("label", null, "教学周数", /* @__PURE__ */ createElement("input", { class: "weeks-input", "aria-label": "教学周数", type: "number", min: "1", max: "30", value: plan.weeks, onChange: (e) => {
       const weeks = Number(e.currentTarget.value);
       if (Number.isInteger(weeks) && weeks >= 1 && weeks <= 30) store.update((p) => ({ ...p, weeks }));
     } })), /* @__PURE__ */ createElement("button", { class: "button primary", disabled: loading || busy || fixed === null || !!missing.length || !!stale.length || !plan.wishes.length && !fixed?.length, onClick: generate }, busy ? "正在计算…" : "生成全部方案")), /* @__PURE__ */ createElement("div", { "aria-live": "polite" }, error && /* @__PURE__ */ createElement("div", { class: "alert error", role: "alert" }, error), notice && /* @__PURE__ */ createElement("div", { class: "status" }, notice), !!missing.length && /* @__PURE__ */ createElement("div", { class: "alert warning" }, "请为", missing.map((w) => `《${w.name}》`).join("、"), "勾选至少一个教学班。"), busy && /* @__PURE__ */ createElement("div", { class: "alert working" }, /* @__PURE__ */ createElement("span", { class: "spinner" }), "已找到 ", progress.found.toLocaleString(), " 个方案，正在继续枚举。", /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => {
@@ -1844,7 +1879,7 @@ ${fixed.has(sectionKey(section)) ? "已选上" : "未选上"}
         setIndex(n);
         event.currentTarget.closest("details").open = false;
       } }, /* @__PURE__ */ createElement("strong", null, "方案 ", n + 1), /* @__PURE__ */ createElement("small", { class: s.conflictPairs ? "conflict-tag" : "" }, s.conflictPairs ? `${s.conflictPairs} 对课程冲突` : "已知时段无冲突"), /* @__PURE__ */ createElement("small", null, "早八 ", s.early, " 次 · 方差 ", s.variance.toFixed(2)));
-    })))), /* @__PURE__ */ createElement("button", { class: `review-button ${review.conflicts.length ? "has-conflicts" : ""}`, onClick: () => reviewDialog.current.showModal() }, review.conflicts.length ? `${current.conflictPairs} 对冲突 · 核对条件` : "已知时段无冲突", warnings.length ? ` · ${warnings.length} 项待核对` : ""), /* @__PURE__ */ createElement("details", { class: "course-visibility" }, /* @__PURE__ */ createElement("summary", null, "课程显示（", sections.length - hiddenCount, "/", sections.length, "）"), /* @__PURE__ */ createElement("div", { class: "visibility-menu" }, /* @__PURE__ */ createElement("p", { class: "meta" }, "勾选要显示的课程。隐藏课程仍参与排课和冲突判断。"), /* @__PURE__ */ createElement("div", { class: "visibility-actions" }, /* @__PURE__ */ createElement("button", { class: "text-button", disabled: !result.fixed.length, onClick: () => store.update((p) => ({ ...p, hiddenCourseCodes: [.../* @__PURE__ */ new Set([...p.hiddenCourseCodes || [], ...result.fixed.map((s) => s.code)])] })) }, "隐藏已选上的课"), /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => store.update((p) => ({ ...p, hiddenCourseCodes: [] })) }, "全部显示")), /* @__PURE__ */ createElement("div", { class: "visibility-list" }, sections.map((s) => /* @__PURE__ */ createElement("label", { class: "visibility-choice", key: sectionKey(s) }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: !hidden.has(s.code), "aria-label": `在课表中显示${s.name}`, onChange: (e) => setCourseVisible(s.code, e.currentTarget.checked) }), /* @__PURE__ */ createElement("span", null, /* @__PURE__ */ createElement("strong", null, s.name), /* @__PURE__ */ createElement("small", null, s.teacher || "教师待定", " · ", s.seq, " 班")), /* @__PURE__ */ createElement(EnrollmentStatus, { enrolled: fixedKeys.has(sectionKey(s)) })))))), /* @__PURE__ */ createElement("label", { class: "week-picker" }, "查看", /* @__PURE__ */ createElement("select", { "aria-label": "查看教学周", value: week, onChange: (e) => setWeek(Number(e.currentTarget.value)) }, /* @__PURE__ */ createElement("option", { value: "0" }, "全学期总览"), teachingWeeks(plan.weeks).map((week2) => /* @__PURE__ */ createElement("option", { value: week2, key: week2 }, "第 ", week2, " 周"))))), /* @__PURE__ */ createElement("div", { class: "zoom-controls" }, /* @__PURE__ */ createElement("label", null, "课表缩放", /* @__PURE__ */ createElement("input", { type: "range", "aria-label": "课表缩放", min: "70", max: "160", step: "10", value: zoom, onInput: (e) => setZoom(Number(e.currentTarget.value)) }), /* @__PURE__ */ createElement("output", null, zoom, "%")), /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => setZoom(100) }, "适应窗口"), /* @__PURE__ */ createElement("span", { class: "enrollment-summary", "aria-label": "选课状态图例" }, /* @__PURE__ */ createElement("span", { class: "status-legend-item", title: "杏色底与勾号：已选上" }, /* @__PURE__ */ createElement("i", { class: "legend-swatch enrolled", "aria-hidden": "true" }), "已选上 ", result.fixed.length, " 门"), /* @__PURE__ */ createElement("span", { class: "status-legend-item", title: "浅灰底与空心圆：未选上" }, /* @__PURE__ */ createElement("i", { class: "legend-swatch draft", "aria-hidden": "true" }), "未选上 ", sections.length - result.fixed.length, " 门"), hiddenCount > 0 && /* @__PURE__ */ createElement("span", null, "已隐藏 ", hiddenCount, " 门（仍计冲突）"))), /* @__PURE__ */ createElement(Timetable, { sections, fixed: fixedKeys, hidden, week, conflicts: review.conflicts, zoom }), /* @__PURE__ */ createElement("dialog", { class: "review-dialog", ref: reviewDialog, "aria-labelledby": "review-title" }, /* @__PURE__ */ createElement("div", { class: "dialog-heading" }, /* @__PURE__ */ createElement("h3", { id: "review-title" }, "方案 ", index + 1, " · 课程提醒"), /* @__PURE__ */ createElement("button", { class: "button ghost", onClick: () => reviewDialog.current.close() }, "关闭")), /* @__PURE__ */ createElement(ConflictRules, { review, semester }), !!warnings.length && /* @__PURE__ */ createElement("section", { class: "alert warning" }, /* @__PURE__ */ createElement("h4", null, warnings.length, " 项课程安排待核对"), /* @__PURE__ */ createElement("ul", null, warnings.map((warning, i) => /* @__PURE__ */ createElement("li", { key: i }, warning)))), sections.some((s) => !s.meetings.length) && /* @__PURE__ */ createElement("div", { class: "alert warning" }, /* @__PURE__ */ createElement("strong", null, "尚未放入时间格的课程"), /* @__PURE__ */ createElement("ul", null, sections.filter((s) => !s.meetings.length).map((s) => /* @__PURE__ */ createElement("li", { key: sectionKey(s) }, /* @__PURE__ */ createElement("a", { href: s.url, target: "_blank", rel: "noopener" }, sectionLabel(s)), " · ", s.rawTime || "时间待定"))))))))));
+    })))), /* @__PURE__ */ createElement("button", { class: `review-button ${review.conflicts.length ? "has-conflicts" : ""}`, onClick: () => reviewDialog.current.showModal() }, review.conflicts.length ? `${current.conflictPairs} 对冲突 · 核对条件` : "已知时段无冲突", warnings.length ? ` · ${warnings.length} 项待核对` : ""), /* @__PURE__ */ createElement("details", { class: "course-visibility" }, /* @__PURE__ */ createElement("summary", null, "课程显示（", sections.length - hiddenCount, "/", sections.length, "）"), /* @__PURE__ */ createElement("div", { class: "visibility-menu" }, /* @__PURE__ */ createElement("p", { class: "meta" }, "勾选要显示的课程。隐藏课程仍参与排课和冲突判断。"), /* @__PURE__ */ createElement("div", { class: "visibility-actions" }, /* @__PURE__ */ createElement("button", { class: "text-button", disabled: !result.fixed.length, onClick: () => store.update((p) => ({ ...p, hiddenCourseCodes: [.../* @__PURE__ */ new Set([...p.hiddenCourseCodes || [], ...result.fixed.map((s) => s.code)])] })) }, "隐藏系统记录的课程"), /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => store.update((p) => ({ ...p, hiddenCourseCodes: [] })) }, "全部显示")), /* @__PURE__ */ createElement("div", { class: "visibility-list" }, sections.map((s) => /* @__PURE__ */ createElement("label", { class: "visibility-choice", key: sectionKey(s) }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: !hidden.has(s.code), "aria-label": `在课表中显示${s.name}`, onChange: (e) => setCourseVisible(s.code, e.currentTarget.checked) }), /* @__PURE__ */ createElement("span", null, /* @__PURE__ */ createElement("strong", null, s.name), /* @__PURE__ */ createElement("small", null, s.teacher || "教师待定", " · ", s.seq, " 班")), /* @__PURE__ */ createElement(EnrollmentStatus, { enrolled: fixedKeys.has(sectionKey(s)), section: s })))))), /* @__PURE__ */ createElement("label", { class: "week-picker" }, "查看", /* @__PURE__ */ createElement("select", { "aria-label": "查看教学周", value: week, onChange: (e) => setWeek(Number(e.currentTarget.value)) }, /* @__PURE__ */ createElement("option", { value: "0" }, "全学期总览"), teachingWeeks(plan.weeks).map((week2) => /* @__PURE__ */ createElement("option", { value: week2, key: week2 }, "第 ", week2, " 周"))))), /* @__PURE__ */ createElement("div", { class: "zoom-controls" }, /* @__PURE__ */ createElement("label", null, "课表缩放", /* @__PURE__ */ createElement("input", { type: "range", "aria-label": "课表缩放", min: "70", max: "160", step: "10", value: zoom, onInput: (e) => setZoom(Number(e.currentTarget.value)) }), /* @__PURE__ */ createElement("output", null, zoom, "%")), /* @__PURE__ */ createElement("button", { class: "text-button", onClick: () => setZoom(100) }, "适应窗口"), /* @__PURE__ */ createElement("label", { class: "weekend-toggle" }, /* @__PURE__ */ createElement("input", { type: "checkbox", checked: !plan.hideWeekends, onChange: (e) => store.update((p) => ({ ...p, hideWeekends: !e.currentTarget.checked })) }), "显示周末"), /* @__PURE__ */ createElement("span", { class: "enrollment-summary", "aria-label": "选课状态图例" }, /* @__PURE__ */ createElement("span", { class: "status-legend-item", title: "杏色底：学校系统中的记录，状态详见课程" }, /* @__PURE__ */ createElement("i", { class: "legend-swatch enrolled", "aria-hidden": "true" }), recordedLabels.length === 1 ? recordedLabels[0] : "系统记录", " ", result.fixed.length, " 门"), /* @__PURE__ */ createElement("span", { class: "status-legend-item", title: "浅灰底：仅加入本机心愿" }, /* @__PURE__ */ createElement("i", { class: "legend-swatch draft", "aria-hidden": "true" }), "仅心愿 ", sections.length - result.fixed.length, " 门"), hiddenCount > 0 && /* @__PURE__ */ createElement("span", null, "已隐藏 ", hiddenCount, " 门"), plan.hideWeekends && weekendCount > 0 && /* @__PURE__ */ createElement("span", null, "周末 ", weekendCount, " 门未显示"))), /* @__PURE__ */ createElement(Timetable, { sections, fixed: fixedKeys, hidden, week, conflicts: review.conflicts, zoom, hideWeekends: !!plan.hideWeekends, onHide: (code) => setCourseVisible(code, false) }), /* @__PURE__ */ createElement("dialog", { class: "review-dialog", ref: reviewDialog, "aria-labelledby": "review-title" }, /* @__PURE__ */ createElement("div", { class: "dialog-heading" }, /* @__PURE__ */ createElement("h3", { id: "review-title" }, "方案 ", index + 1, " · 课程提醒"), /* @__PURE__ */ createElement("button", { class: "button ghost", onClick: () => reviewDialog.current.close() }, "关闭")), /* @__PURE__ */ createElement(ConflictRules, { review, semester }), !!warnings.length && /* @__PURE__ */ createElement("section", { class: "alert warning" }, /* @__PURE__ */ createElement("h4", null, warnings.length, " 项课程安排待核对"), /* @__PURE__ */ createElement("ul", null, warnings.map((warning, i) => /* @__PURE__ */ createElement("li", { key: i }, warning)))), sections.some((s) => !s.meetings.length) && /* @__PURE__ */ createElement("div", { class: "alert warning" }, /* @__PURE__ */ createElement("strong", null, "尚未放入时间格的课程"), /* @__PURE__ */ createElement("ul", null, sections.filter((s) => !s.meetings.length).map((s) => /* @__PURE__ */ createElement("li", { key: sectionKey(s) }, /* @__PURE__ */ createElement("a", { href: s.url, target: "_blank", rel: "noopener" }, sectionLabel(s)), " · ", s.rawTime || "时间待定"))))))))));
   }
 
   // src/storage.ts
@@ -1941,6 +1976,7 @@ small { font-size: 12px; }
 .panel-title { margin: 0 0 10px; }
 .count { color: #8a8070; font-size: 12px; font-variant-numeric: tabular-nums; }
 .wish { padding: 4px 0; }
+.hidden-wish > details > summary { color: #8b8478; }
 .course-group > summary { padding: 8px 5px; border-radius: 7px; color: #444039; }
 .course-group > summary:hover, .teacher-group > summary:hover { background: #e7e4db; }
 .course-group > summary, .teacher-group > summary { list-style: none; }
@@ -1957,7 +1993,12 @@ small { font-size: 12px; }
 .group-title { display: inline-flex; align-items: baseline; justify-content: space-between; gap: 8px; width: calc(100% - 18px); vertical-align: top; }
 .group-title strong { font-size: 14px; font-weight: 550; overflow-wrap: anywhere; }
 .group-title small { color: #797165; white-space: nowrap; font-size: 11px; font-weight: 400; }
-.wish-tools { display: flex; align-items: center; justify-content: space-between; margin: 6px 5px 0 16px; font-size: 12px; }
+.wish-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin: 8px 5px 8px 16px; font-size: 12px; }
+.visibility-toggle { background: #e4e0d6; color: #6c5846; }
+.registered-details { margin-left: 16px; }
+.registered-details strong { font-weight: 500; color: #5b5145; }
+.registration-help { color: #7b705f; font-size: 11px; }
+.registration-help p { margin: 7px 0; }
 .wish .text-button { flex: none; }
 .teacher-group { margin: 3px 0 3px 12px; }
 .teacher-group > summary { padding: 6px; border-radius: 6px; }
@@ -1971,7 +2012,6 @@ small { font-size: 12px; }
 .section-choice small { display: block; color: #7c7365; line-height: 1.6; }
 .section-choice .attention { color: #8c6633; }
 .fixed-section { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e0dcd1; }
-.fixed-list { padding-left: 18px; font-size: 12px; }
 .fixed-section details { margin: 10px 0; font-size: 12px; }
 .fixed-section .button { margin-top: 8px; background: #e4e0d6; }
 .empty-wishes { padding: 12px 0; }
@@ -2037,7 +2077,7 @@ small { font-size: 12px; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .zoom-controls { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--muted); font-size: 11px; }
 .zoom-controls label { display: flex; align-items: center; gap: 6px; }
-.zoom-controls input { width: 76px; height: 4px; accent-color: #a29782; }
+.zoom-controls input[type=range] { width: 76px; height: 4px; accent-color: #a29782; }
 .zoom-controls output { min-width: 32px; font-variant-numeric: tabular-nums; }
 .zoom-controls .text-button { font-size: 11px; }
 .zoom-controls > span { margin-left: auto; font-size: 11px; }
@@ -2046,7 +2086,7 @@ small { font-size: 12px; }
 .legend-swatch { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 15px; border-radius: 4px; font-size: 10px; font-style: normal; line-height: 1; }
 .legend-swatch.enrolled { background: #e5cdbb; color: #875638; }
 .legend-swatch.draft { background: #eceae4; color: #9b9486; }
-.legend-swatch.enrolled::after { content: '✓'; }
+.legend-swatch.enrolled::after { content: '•'; }
 .legend-swatch.draft::after { content: '○'; }
 .rule-panel { padding: 16px; margin-bottom: 12px; border-radius: 10px; background: #f2ecdd; color: #7e6541; font-size: 13px; }
 .rule-panel h4 { font-size: 14px; margin-bottom: 6px; }
@@ -2059,7 +2099,7 @@ small { font-size: 12px; }
 .conflict small { color: #a16b4d; }
 .clear-status { margin-bottom: 10px; color: #66754e; font-size: 13px; }
 .table-scroll { flex: 1; min-height: 0; overflow: auto; border-radius: 10px; background: var(--paper); }
-.timetable { display: grid; grid-template-columns: calc(55px * var(--schedule-zoom)) repeat(7,minmax(0,1fr)); grid-template-rows: calc(32px * var(--schedule-zoom)) repeat(6,minmax(0,1fr)); background: var(--paper); font-size: calc(12px * var(--schedule-zoom)); }
+.timetable { display: grid; grid-template-columns: calc(55px * var(--schedule-zoom)) repeat(var(--day-count),minmax(0,1fr)); grid-template-rows: calc(32px * var(--schedule-zoom)) repeat(6,minmax(0,1fr)); background: var(--paper); font-size: calc(12px * var(--schedule-zoom)); }
 .timetable thead, .timetable tbody, .timetable tr { display: contents; }
 .timetable th, .timetable td { position: relative; min-width: 0; min-height: 0; border-right: 1px solid #f0eee7; border-bottom: 1px solid #eeece5; padding: 4px; overflow: hidden; }
 .timetable th:last-child, .timetable td:last-child { border-right: 0; }
@@ -2068,22 +2108,35 @@ small { font-size: 12px; }
 .timetable tbody th { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2px; background: #f9f7f1; color: #807565; font: calc(10px * var(--schedule-zoom))/1.5 var(--mono); }
 .timetable tbody th b { display: block; margin-bottom: 2px; color: #786d5b; font-size: calc(12px * var(--schedule-zoom)); font-weight: 400; }
 .timetable tbody th span { display: block; }
-.cell-events { display: flex; flex-direction: column; gap: 3px; height: 100%; min-height: 0; }
-.course { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 6px 7px; overflow: hidden; border: 0; border-radius: 6px; text-decoration: none; line-height: 1.4; transition: filter .15s; }
+.cell-events { position: relative; height: 100%; min-height: 0; }
+.course { position: relative; display: flex; height: 100%; min-height: 0; flex-direction: column; overflow: hidden; border: 0; border-radius: 6px; line-height: 1.4; transition: transform .26s cubic-bezier(.2,.7,.2,1), opacity .18s, box-shadow .26s, filter .15s; }
+.course-link { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 6px 7px; color: inherit; text-decoration: none; }
+.course-link:hover { color: inherit; }
 .course:hover { filter: brightness(.97); }
 .course::after { position: absolute; top: 5px; right: 5px; font-size: calc(10px * var(--schedule-zoom)); line-height: 1.4; }
 .course.enrolled-course, .course.enrolled-course:hover { background: #e5cdbb; color: #714b34; }
-.course.enrolled-course::after { content: '✓'; color: #956b4d; }
+.course.enrolled-course::after { content: '•'; color: #956b4d; }
 .course.draft-course, .course.draft-course:hover { background: #eeece6; color: #686154; }
 .course.draft-course::after { content: '○'; color: #a59a87; }
+.course.muted-course { opacity: .24; }
+.course-hide { position: absolute; right: 3px; top: 2px; z-index: 2; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: #fff9; color: inherit; font-size: 16px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+.course:is(:hover,:focus-within) .course-hide { opacity: 1; pointer-events: auto; }
+.course:is(:hover,:focus-within)::after { visibility: hidden; }
 .course strong { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; padding-right: 8px; font-size: calc(13px * var(--schedule-zoom)); font-weight: 600; }
 .course span, .course small { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--schedule-zoom)); opacity: .85; }
 .course small { margin-top: 1px; font-size: calc(10px * var(--schedule-zoom)); opacity: .65; }
-.multiple .course { padding: 2px 6px; }
-.multiple .course::after { top: 2px; right: 4px; }
-.multiple .course strong { -webkit-line-clamp: 1; }
-.multiple .course strong, .multiple .course > span { font-size: calc(10px * var(--schedule-zoom)); line-height: 1.2; }
-.multiple .course small { display: none; }
+.timetable td.has-stack { overflow: visible; z-index: 1; transition: z-index 0s .26s; }
+.timetable td.has-stack:is(:hover,:focus-within) { z-index: 20; transition-delay: 0s; }
+.stacked { margin-right: 6px; height: calc(100% - 6px); }
+.stacked .course { position: absolute; inset: 0; z-index: calc(20 - var(--order)); transform: translate(calc(var(--layer) * 3px), calc(var(--layer) * 3px)); box-shadow: 0 0 0 1px var(--paper); }
+.stacked .course:not(:first-of-type) { pointer-events: none; }
+.stacked::before { content: ''; position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 6px); }
+.stacked:is(:hover,:focus-within)::before { width: calc(100% + var(--stack-span)); left: var(--stack-left); }
+.stacked:is(:hover,:focus-within) .course { transform: translateX(var(--fan-x)); pointer-events: auto; box-shadow: 0 5px 18px #44382426; }
+.stacked:is(:hover,:focus-within) .course:is(:hover,:focus-within) { z-index: 30; }
+.stack-count { position: absolute; bottom: 2px; right: 2px; z-index: 25; padding: 1px 4px; border-radius: 4px; background: #fffaf1e8; color: #8b6144; font-size: 9px; pointer-events: none; transition: opacity .15s; }
+.stacked:is(:hover,:focus-within) .stack-count { opacity: 0; }
+.stacked .course small { display: none; }
 .timetable .clash-cell { background: #fbf1e8; }
 .clash-marker { position: absolute; right: 1px; top: 0; z-index: 1; width: 12px; height: 12px; border-radius: 50%; text-align: center; line-height: 12px; background: #b56e4f; color: #fff8ef; font-size: 9px; font-weight: 600; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
@@ -2117,10 +2170,9 @@ small { font-size: 12px; }
   .results { margin-top: 10px; }
   .result-controls { margin: 6px 0; }
   .zoom-controls { margin-bottom: 8px; }
-  .course { padding-top: 3px; padding-bottom: 3px; }
-  .multiple .course { padding-top: 1px; padding-bottom: 1px; }
+  .course-link { padding-top: 3px; padding-bottom: 3px; }
 }
-@media(prefers-reduced-motion:reduce) { .spinner { animation: none; } .course, .button { transition: none; } }\r
+@media(prefers-reduced-motion:reduce) { .spinner { animation: none; } .course, .button, .course-hide, .stack-count { transition: none; } }
 `;
 
   // src/main.tsx

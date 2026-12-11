@@ -39,15 +39,26 @@ export function readCatalog(doc: Document, semester: string, origin: string): { 
   return { sections, pages, currentPage, total };
 }
 
-export function readSelected(doc: Document): Pick<Section, 'code' | 'seq'>[] {
+export function readSelected(doc: Document): Pick<Section, 'code' | 'seq' | 'registration'>[] {
   const table = Array.from(doc.querySelectorAll('table')).find(t => {
     const row = tableRows(t)[0];
     const cells = row ? rowCells(row) : [];
     return cells && cellText(cells[2]) === '课程名' && cellText(cells[3]) === '课程号' && cellText(cells[4]) === '课序号';
   });
-  if (!table) throw new Error('未读到已选课程列表。请打开“一级课表”确认登录状态，再刷新已选课程。');
+  if (!table) throw new Error('未读到学校课程列表。请打开“一级课表”确认登录状态，再刷新课程信息。');
+  const header = rowCells(tableRows(table)[0]).map(cellText);
+  const preferenceIndex = header.indexOf('选课志愿');
+  const statusIndex = header.indexOf('选课状态');
   return tableRows(table).slice(1).map(rowCells).filter(c => c.length >= 16 && /^\d+$/.test(cellText(c[3])))
-    .map(c => ({ code: cellText(c[3]), seq: cellText(c[4]) }));
+    .map(c => {
+      const preference = preferenceIndex >= 0 ? cellText(c[preferenceIndex]) : '';
+      const stateCell = statusIndex >= 0 ? c[statusIndex] : undefined;
+      const rawStatus = cellText(stateCell) || stateCell?.querySelector('img[alt]')?.getAttribute('alt')?.trim() || '';
+      const status: NonNullable<Section['registration']>['status'] = preferenceIndex >= 0 ? 'preselected'
+        : /候补|候选|Waiting\s*List|\bWL\b/i.test(rawStatus) ? 'waitlisted'
+        : /^(?:选中|已选中|中签|已中签|选课成功)$/.test(rawStatus) ? 'confirmed' : 'recorded';
+      return { code: cellText(c[3]), seq: cellText(c[4]), registration: { status, label: preferenceIndex >= 0 ? '已预选' : rawStatus || '结果待核对', preference } };
+    });
 }
 
 export async function fetchDocument(url: string): Promise<Document> {
@@ -96,8 +107,8 @@ export class CourseSource {
     for (const identity of identities) {
       const options = await this.offerings(identity.code);
       const section = options.find(s => sectionKey(s) === sectionKey(identity));
-      if (!section) throw new Error(`已选课程 ${identity.code}（${identity.seq} 班）未匹配到开课信息。请先核对该课程。`);
-      sections.push(section);
+      if (!section) throw new Error(`学校记录中的课程 ${identity.code}（${identity.seq} 班）未匹配到开课信息。请先核对该课程。`);
+      sections.push({ ...section, registration: identity.registration });
     }
     return sections;
   }
