@@ -38,8 +38,6 @@ function Timetable({ sections, fixed, hidden, week, conflicts, zoom }: { section
     observer.observe(viewport.current!);
     return () => observer.disconnect();
   }, []);
-  const colors = ['plum', 'teal', 'blue', 'amber', 'rose', 'olive'];
-  const codes = [...new Set(sections.map(s => s.code))].sort();
   return <div class="table-scroll" ref={viewport}><table class="timetable" style={{ width: size.width ? Math.floor(size.width * zoom / 100) : '100%', height: size.height ? Math.floor(size.height * zoom / 100) : '100%', '--schedule-zoom': zoom / 100 }} aria-label={week ? `第 ${week} 周拟排课表` : '全学期拟排课表'}>
     <thead><tr><th scope="col">时间</th>{DAYS.map(day => <th scope="col" key={day}>{day}</th>)}</tr></thead>
     <tbody>{PERIODS.map((period, index) => <tr key={period[0]}>
@@ -49,8 +47,8 @@ function Timetable({ sections, fixed, hidden, week, conflicts, zoom }: { section
         const entries = sections.filter(section => !hidden.has(section.code)).flatMap(section => section.meetings.filter(meeting => meeting.day === day + 1 && meeting.period === index + 1 && (!week || meeting.weeks.includes(week))).map(meeting => ({ section, meeting })));
         return <td key={day} class={clashes.length ? 'clash-cell' : ''} aria-label={clashes.length ? '时间冲突' : undefined}>
         {!!clashes.length && <span class="clash-marker" title={`该时段有课程冲突${clashes.some(c => hidden.has(c.left.code) || hidden.has(c.right.code)) ? '，含隐藏课程' : ''}`}>!</span>}
-        <div class={`cell-events ${entries.length > 1 ? 'multiple' : ''}`}>{entries.map(({ section, meeting }, i) => <a class={`course ${fixed.has(sectionKey(section)) ? 'enrolled-course' : 'draft-course'} ${colors[codes.indexOf(section.code) % colors.length]}`} href={section.url} target="_blank" rel="noopener" key={`${sectionKey(section)}-${i}`} title={`${sectionLabel(section)}\n${DAYS[day]} ${period[0]}–${period[1]} · ${weeksLabel(meeting.weeks)}\n${fixed.has(sectionKey(section)) ? '已选上' : '未选上'}\n点击查看开课信息`}>
-            <div class="course-title"><EnrollmentStatus enrolled={fixed.has(sectionKey(section))} /><strong>{section.name}</strong></div><span>{section.teacher || '教师待定'} · {section.seq} 班</span>
+        <div class={`cell-events ${entries.length > 1 ? 'multiple' : ''}`}>{entries.map(({ section, meeting }, i) => <a class={`course ${fixed.has(sectionKey(section)) ? 'enrolled-course' : 'draft-course'}`} href={section.url} target="_blank" rel="noopener" key={`${sectionKey(section)}-${i}`} aria-label={`${sectionLabel(section)} · ${fixed.has(sectionKey(section)) ? '已选上' : '未选上'}`} title={`${sectionLabel(section)}\n${DAYS[day]} ${period[0]}–${period[1]} · ${weeksLabel(meeting.weeks)}\n${fixed.has(sectionKey(section)) ? '已选上' : '未选上'}\n点击查看开课信息`}>
+            <strong>{section.name}</strong><span>{section.teacher || '教师待定'} · {section.seq} 班</span>
             {!week && <small>{weeksLabel(meeting.weeks)}</small>}
           </a>)}</div>
       </td>; })}
@@ -195,7 +193,7 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
 
   return <section class={`planner ${mode} ${mode === 'calendar' && view === 'plan' ? 'planning' : ''}`} aria-label="THUxk Draft">
     <header class="toolbar">
-      <h1><span class="prompt" aria-hidden="true">$</span> THUxk Draft</h1>
+      <h1>THUxk <span class="brand-draft">Draft</span></h1>
       <span class="semester">{semesterLabel(semester)}</span>
       <span class="wish-total">心愿：{plan.wishes.length} 门</span>
       {__PREVIEW__ && <span class="preview-tag">本地预览</span>}
@@ -275,7 +273,7 @@ export function App({ semester, mode, store, source, showOriginal }: Props) {
                 </label>)}</div>
               </div></details>
               <label class="week-picker">查看<select aria-label="查看教学周" value={week} onChange={e => setWeek(Number(e.currentTarget.value))}><option value="0">全学期总览</option>{teachingWeeks(plan.weeks).map(week => <option value={week} key={week}>第 {week} 周</option>)}</select></label></div>
-            <div class="zoom-controls"><label>课表缩放<input type="range" aria-label="课表缩放" min="70" max="160" step="10" value={zoom} onInput={e => setZoom(Number(e.currentTarget.value))} /><output>{zoom}%</output></label><button class="text-button" onClick={() => setZoom(100)}>适应窗口</button><span class="enrollment-summary" aria-label="选课状态图例"><span class="status-legend-item" title="实色背景、实线边框"><i class="legend-swatch enrolled" aria-hidden="true" />已选上 {result.fixed.length} 门</span><span class="status-legend-item" title="浅色背景、虚线边框"><i class="legend-swatch draft" aria-hidden="true" />未选上 {sections.length - result.fixed.length} 门</span>{hiddenCount > 0 && <span>已隐藏 {hiddenCount} 门（仍计冲突）</span>}</span></div>
+            <div class="zoom-controls"><label>课表缩放<input type="range" aria-label="课表缩放" min="70" max="160" step="10" value={zoom} onInput={e => setZoom(Number(e.currentTarget.value))} /><output>{zoom}%</output></label><button class="text-button" onClick={() => setZoom(100)}>适应窗口</button><span class="enrollment-summary" aria-label="选课状态图例"><span class="status-legend-item" title="杏色底与勾号：已选上"><i class="legend-swatch enrolled" aria-hidden="true" />已选上 {result.fixed.length} 门</span><span class="status-legend-item" title="浅灰底与空心圆：未选上"><i class="legend-swatch draft" aria-hidden="true" />未选上 {sections.length - result.fixed.length} 门</span>{hiddenCount > 0 && <span>已隐藏 {hiddenCount} 门（仍计冲突）</span>}</span></div>
             <Timetable sections={sections} fixed={fixedKeys} hidden={hidden} week={week} conflicts={review.conflicts} zoom={zoom} />
             <dialog class="review-dialog" ref={reviewDialog} aria-labelledby="review-title"><div class="dialog-heading"><h3 id="review-title">方案 {index + 1} · 课程提醒</h3><button class="button ghost" onClick={() => reviewDialog.current!.close()}>关闭</button></div>
               <ConflictRules review={review} semester={semester} />
